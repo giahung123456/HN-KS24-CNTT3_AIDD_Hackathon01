@@ -33,6 +33,9 @@ public class SessionService {
   public static final int MAX_EXTRA_HOURS = 2;
   public static final LocalTime EVENING_START = LocalTime.of(18, 0);
   public static final int EVENING_PERCENT = 150;
+  public static final int POINT_VALUE_VND = 1000;
+  public static final int MAX_POINT_DISCOUNT_PERCENT = 30;
+  public static final int EARN_STEP_VND = 10000;
 
   private final TutoringSessionRepository sessionRepository;
   private final TutorRepository tutorRepository;
@@ -125,6 +128,18 @@ public class SessionService {
       fee += (int) (((long) hourlyRate * ratePercentFor(hourStart)) / 100);
     }
     return fee;
+  }
+
+  public static int calculateMaxPoints(int totalAmount) {
+    return (int) (((long) totalAmount * MAX_POINT_DISCOUNT_PERCENT) / 100 / POINT_VALUE_VND);
+  }
+
+  public static int calculateCancellationRate(long completedCount, long cancelledCount) {
+    long total = completedCount + cancelledCount;
+    if (total == 0) {
+      return 0;
+    }
+    return (int) ((cancelledCount * 100 * 2 + total) / (2 * total));
   }
 
   public Map<String, Object> getSessionDetail(Long sessionId) {
@@ -264,5 +279,107 @@ public class SessionService {
 
     List<SessionExtension> history = extensionRepository.findBySessionIdOrderByIdAsc(sessionId);
     return Map.of("session", saved, "fee", fee, "history", history);
+  }
+
+  @Transactional
+  public Map<String, Object> completeSession(Long sessionId, JsonNode pointsUsedNode, JsonNode actualHoursNode) {
+    int pointsUsed = 0;
+    if (pointsUsedNode != null && !pointsUsedNode.isNull()) {
+      if (!pointsUsedNode.isIntegralNumber() || !pointsUsedNode.canConvertToInt()) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "pointsUsed must be a non-negative integer");
+      }
+      pointsUsed = pointsUsedNode.intValue();
+      if (pointsUsed < 0) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "pointsUsed must be a non-negative integer");
+      }
+    }
+
+    Integer actualHours = null;
+    if (actualHoursNode != null && !actualHoursNode.isNull()) {
+      if (!actualHoursNode.isIntegralNumber() || !actualHoursNode.canConvertToInt()) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "actualHours must be a positive integer");
+      }
+      actualHours = actualHoursNode.intValue();
+      if (actualHours < 1) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "actualHours must be at least 1");
+      }
+    }
+
+    TutoringSession session = findSession(sessionId);
+    if (session.getStatus() != SessionStatus.CONFIRMED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only CONFIRMED sessions can be completed");
+    }
+    LocalDate today = getToday();
+    if (session.getSessionDate().isAfter(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Cannot complete a session before its scheduled date");
+    }
+    if (actualHours != null && actualHours > session.getHours()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "actualHours cannot exceed booked session hours");
+    }
+
+    boolean shortenedByTutor = actualHours != null && actualHours < session.getHours();
+    int effectivePrice = shortenedByTutor ? actualHours * session.getTutor().getHourlyRate() : session.getPrice();
+    int effectiveExtensionFee = shortenedByTutor ? 0 : session.getExtensionFee();
+    int totalAmount = effectivePrice + effectiveExtensionFee;
+
+    int maxPoints = calculateMaxPoints(totalAmount);
+    if (pointsUsed > maxPoints) {
+      throw new ApiException(HttpStatus.CONFLICT, "pointsUsed exceeds maximum allowed (" + maxPoints + ")");
+    }
+    Student student = session.getStudent();
+    if (pointsUsed > student.getPoints()) {
+      throw new ApiException(HttpStatus.CONFLICT, "Student does not have enough points");
+    }
+
+    int paidAmount = totalAmount - pointsUsed * POINT_VALUE_VND;
+    int pointsEarned = paidAmount / EARN_STEP_VND;
+    int updatedStudentPoints = student.getPoints() - pointsUsed + pointsEarned;
+
+    if (shortenedByTutor) {
+      session.setHours(actualHours);
+      session.setPrice(effectivePrice);
+      session.setExtensionFee(0);
+    }
+    session.setPointsUsed(pointsUsed);
+    session.setPaidAmount(paidAmount);
+    session.setPointsEarned(pointsEarned);
+    session.setStatus(SessionStatus.COMPLETED);
+    session.setCompletedDate(today);
+
+    student.setPoints(updatedStudentPoints);
+    studentRepository.save(student);
+    TutoringSession saved = sessionRepository.save(session);
+
+    return Map.of("session", saved, "studentPoints", updatedStudentPoints);
+  }
+
+  public Map<String, Object> getReport(String fromRaw, String toRaw) {
+    LocalDate from = parseStrictDate(fromRaw, "from");
+    LocalDate to = parseStrictDate(toRaw, "to");
+    if (from.isAfter(to)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "from date cannot be after to date");
+    }
+
+    List<TutoringSession> sessions = sessionRepository.findBySessionDateBetween(from, to);
+    long completedCount = 0;
+    long cancelledCount = 0;
+    long revenue = 0;
+    for (TutoringSession s : sessions) {
+      if (s.getStatus() == SessionStatus.COMPLETED) {
+        completedCount++;
+        revenue += s.getPaidAmount();
+      } else if (s.getStatus() == SessionStatus.CANCELLED) {
+        cancelledCount++;
+      }
+    }
+
+    int cancellationRate = calculateCancellationRate(completedCount, cancelledCount);
+    return Map.of(
+        "from", from.toString(),
+        "to", to.toString(),
+        "completedCount", completedCount,
+        "cancelledCount", cancelledCount,
+        "cancellationRate", cancellationRate,
+        "revenue", revenue);
   }
 }

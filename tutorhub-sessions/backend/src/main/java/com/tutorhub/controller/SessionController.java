@@ -1,6 +1,7 @@
 package com.tutorhub.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.tutorhub.dto.CompleteSessionRequest;
 import com.tutorhub.dto.CreateSessionRequest;
 import com.tutorhub.dto.ExtendSessionRequest;
 import com.tutorhub.model.TutoringSession;
@@ -27,6 +28,13 @@ public class SessionController {
     return Map.of("sessions", sessionService.listSessions(status, studentId));
   }
 
+  @GetMapping("/report")
+  public Map<String, Object> getReport(
+      @RequestParam(required = false) String from,
+      @RequestParam(required = false) String to) {
+    return sessionService.getReport(from, to);
+  }
+
   @GetMapping("/{id}")
   public Map<String, Object> getSessionDetail(@PathVariable Long id) {
     return sessionService.getSessionDetail(id);
@@ -49,5 +57,14 @@ public class SessionController {
       @RequestBody(required = false) ExtendSessionRequest request) {
     JsonNode extraHours = request != null ? request.getExtraHours() : null;
     return sessionService.extendSession(id, extraHours);
+  }
+
+  @PostMapping("/{id}/complete")
+  public Map<String, Object> completeSession(
+      @PathVariable Long id,
+      @RequestBody(required = false) CompleteSessionRequest request) {
+    JsonNode pointsUsed = request != null ? request.getPointsUsed() : null;
+    JsonNode actualHours = request != null ? request.getActualHours() : null;
+    return sessionService.completeSession(id, pointsUsed, actualHours);
   }
 }
