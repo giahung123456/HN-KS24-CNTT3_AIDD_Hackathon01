@@ -49,7 +49,7 @@ export default function App() {
   const [reportRange, setReportRange] = useState({ from: "2026-12-01", to: "2026-12-23" });
   const [report, setReport] = useState(null);
 
-  async function refreshAll(nextFilters = filters) {
+  async function refreshAll(nextFilters = filters, isInitial = false) {
     try {
       const [healthData, sessionsData, studentsData] = await Promise.all([
         fetchHealth(),
@@ -59,15 +59,35 @@ export default function App() {
       setToday(healthData.today);
       setSessions(sessionsData.sessions);
       setStudents(studentsData.students);
+      if (studentsData.students.length > 0) {
+        setForm((prev) =>
+          studentsData.students.some((s) => String(s.id) === String(prev.studentId))
+            ? prev
+            : { ...prev, studentId: String(studentsData.students[0].id) }
+        );
+      }
+      if (isInitial && healthData.today) {
+        setReportRange({ from: `${healthData.today.slice(0, 7)}-01`, to: healthData.today });
+        setForm((prev) => (prev.sessionDate < healthData.today ? { ...prev, sessionDate: healthData.today } : prev));
+      }
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
   }
 
   useEffect(() => {
-    refreshAll();
+    refreshAll(filters, true);
     fetchTutors()
-      .then((tutorsData) => setTutors(tutorsData.tutors))
+      .then((tutorsData) => {
+        setTutors(tutorsData.tutors);
+        if (tutorsData.tutors.length > 0) {
+          setForm((prev) =>
+            tutorsData.tutors.some((t) => String(t.id) === String(prev.tutorId))
+              ? prev
+              : { ...prev, tutorId: String(tutorsData.tutors[0].id) }
+          );
+        }
+      })
       .catch((err) => setBanner({ type: "err", text: err.message }));
   }, []);
 
@@ -81,7 +101,12 @@ export default function App() {
         hours: Number(form.hours),
       });
       setBanner({ type: "ok", text: `Đã đặt buổi #${data.session.id}` });
-      setForm(INITIAL_FORM);
+      setForm({
+        ...INITIAL_FORM,
+        tutorId: tutors[0] ? String(tutors[0].id) : INITIAL_FORM.tutorId,
+        studentId: students[0] ? String(students[0].id) : INITIAL_FORM.studentId,
+        sessionDate: today !== "..." && INITIAL_FORM.sessionDate < today ? today : INITIAL_FORM.sessionDate,
+      });
       await refreshAll();
     } catch (err) {
       setBanner({ type: "err", text: err.message });
@@ -160,6 +185,10 @@ export default function App() {
       });
       setCompleteTarget(null);
       await refreshAll();
+      if (report) {
+        const updatedReport = await fetchReport(reportRange.from, reportRange.to);
+        setReport(updatedReport);
+      }
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
