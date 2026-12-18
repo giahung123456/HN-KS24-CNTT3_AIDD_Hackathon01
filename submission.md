@@ -243,6 +243,8 @@ Dán kết quả `git log --oneline`, `git diff --stat <commit đầu> HEAD`, `g
 
 ```text
 === git log --oneline ===
+3d9905b fix(frontend): sync default form IDs and report dates dynamically
+f482d98 docs(submission): add real test evidence, agent diff review, and git summary
 d7b1afc chore: ignore IDE backend/bin output directory
 d154e8a feat(frontend): add React UI for 4.1-4.3 features
 2de6c0f feat(4.3): add session completion, points, shortened session rule, and report
@@ -250,12 +252,13 @@ d154e8a feat(frontend): add React UI for 4.1-4.3 features
 ffbcb58 feat(4.1): fix session ordering, add student filter and session confirmation
 02635eb docs: add project conventions, spec, and implementation plan
 94a380d chore: initial unmodified starter-kit
-(và commit cuối cùng cập nhật submission.md)
+(và commit cuối cùng cập nhật bảng tổng kết git trong submission.md)
 
-=== git diff --stat 94a380d HEAD (trước commit submission.md) ===
+=== git diff --stat 94a380d HEAD ===
  docs/conventions.md                                |  36 +++
  docs/plan.md                                       |  51 ++++
- docs/spec.md                                       | 145 ++++++++++
+ docs/spec.md                                       | 145 +++++++++
+ submission.md                                      | 247 ++++++++++++++-
  tutorhub-sessions/.gitignore                       |   1 +
  tutorhub-sessions/backend/build.gradle             |   1 +
  .../com/tutorhub/controller/SessionController.java |  43 ++-
@@ -265,12 +268,12 @@ ffbcb58 feat(4.1): fix session ordering, add student filter and session confirma
  .../java/com/tutorhub/model/SessionExtension.java  |  55 ++++
  .../repository/SessionExtensionRepository.java     |   9 +
  .../repository/TutoringSessionRepository.java      |   4 +-
- .../com/tutorhub/service/SessionService.java       | 238 +++++++++++++++-
- .../com/tutorhub/service/SessionServiceTest.java   |  32 +++
- tutorhub-sessions/frontend/src/App.jsx             | 311 +++++++++++++++++++--
+ .../java/com/tutorhub/service/SessionService.java  | 238 ++++++++++++++-
+ .../com/tutorhub/service/SessionServiceTest.java   |  32 ++
+ tutorhub-sessions/frontend/src/App.jsx             | 338 ++++++++++++++++++++-
  tutorhub-sessions/frontend/src/api/sessionsApi.js  |  42 ++-
  tutorhub-sessions/frontend/src/styles.css          |  57 +++-
- 17 files changed, 1031 insertions(+), 25 deletions(-)
+ 18 files changed, 1290 insertions(+), 40 deletions(-)
 
 === git status ===
 On branch main
@@ -287,8 +290,8 @@ rendering chunks...
 computing gzip size...
 dist/index.html                   0.42 kB │ gzip:  0.29 kB
 dist/assets/index-D6jJ_AhN.css    1.60 kB │ gzip:  0.67 kB
-dist/assets/index-fwdfsMdC.js   153.91 kB │ gzip: 49.09 kB
-✓ built in 2.29s
+dist/assets/index-BnazDn7W.js   154.50 kB │ gzip: 49.29 kB
+✓ built in 586ms
 
 === Nhận xét phạm vi sửa ===
 Không có tệp nào bị sửa ngoài phạm vi: sample-agent.diff và database/init.sql được giữ nguyên bản, không commit .env, backend/build/, backend/.gradle/, backend/bin/ hay frontend/node_modules/. Toàn bộ thay đổi chỉ nằm trong tài liệu chuẩn bị (docs/), mã nguồn Backend/Frontend cho mục 4.1–4.3, bổ sung 1 dòng testRuntimeOnly trong build.gradle cho Gradle 9, bổ sung backend/bin/ vào .gitignore và phiếu nộp bài submission.md.
