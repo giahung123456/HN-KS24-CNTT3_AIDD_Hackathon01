@@ -1,11 +1,14 @@
 package com.tutorhub.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.tutorhub.dto.CreateSessionRequest;
 import com.tutorhub.exception.ApiException;
+import com.tutorhub.model.SessionExtension;
 import com.tutorhub.model.SessionStatus;
 import com.tutorhub.model.Student;
 import com.tutorhub.model.Tutor;
 import com.tutorhub.model.TutoringSession;
+import com.tutorhub.repository.SessionExtensionRepository;
 import com.tutorhub.repository.StudentRepository;
 import com.tutorhub.repository.TutorRepository;
 import com.tutorhub.repository.TutoringSessionRepository;
@@ -15,29 +18,38 @@ import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.TemporalAdjusters;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SessionService {
   public static final LocalTime OPENING_TIME = LocalTime.of(8, 0);
   public static final LocalTime CLOSING_TIME = LocalTime.of(21, 0);
   public static final int MAX_BOOKED_HOURS = 3;
+  public static final int MAX_EXTENSION_COUNT = 2;
+  public static final int MAX_EXTRA_HOURS = 2;
+  public static final LocalTime EVENING_START = LocalTime.of(18, 0);
+  public static final int EVENING_PERCENT = 150;
 
   private final TutoringSessionRepository sessionRepository;
   private final TutorRepository tutorRepository;
   private final StudentRepository studentRepository;
+  private final SessionExtensionRepository extensionRepository;
   private final String configuredToday;
 
   public SessionService(
       TutoringSessionRepository sessionRepository,
       TutorRepository tutorRepository,
       StudentRepository studentRepository,
+      SessionExtensionRepository extensionRepository,
       @Value("${tutorhub.today:2026-12-23}") String configuredToday) {
     this.sessionRepository = sessionRepository;
     this.tutorRepository = tutorRepository;
     this.studentRepository = studentRepository;
+    this.extensionRepository = extensionRepository;
     this.configuredToday = configuredToday;
   }
 
@@ -100,6 +112,25 @@ public class SessionService {
   private TutoringSession findSession(Long sessionId) {
     return sessionRepository.findById(sessionId)
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Session not found"));
+  }
+
+  public static int ratePercentFor(LocalTime hourStart) {
+    return hourStart.isBefore(EVENING_START) ? 100 : EVENING_PERCENT;
+  }
+
+  public static int calculateExtraHoursFee(int hourlyRate, LocalTime firstExtraHour, int extraHours) {
+    int fee = 0;
+    for (int i = 0; i < extraHours; i++) {
+      LocalTime hourStart = firstExtraHour.plusHours(i);
+      fee += (int) (((long) hourlyRate * ratePercentFor(hourStart)) / 100);
+    }
+    return fee;
+  }
+
+  public Map<String, Object> getSessionDetail(Long sessionId) {
+    TutoringSession session = findSession(sessionId);
+    List<SessionExtension> history = extensionRepository.findBySessionIdOrderByIdAsc(sessionId);
+    return Map.of("session", session, "history", history);
   }
 
   /** Hours of the student's sessions (not CANCELLED) in the Monday-Sunday week of the given date. */
@@ -179,5 +210,59 @@ public class SessionService {
     }
     session.setStatus(SessionStatus.CONFIRMED);
     return sessionRepository.save(session);
+  }
+
+  @Transactional
+  public Map<String, Object> extendSession(Long sessionId, JsonNode extraHoursNode) {
+    if (extraHoursNode == null || !extraHoursNode.isIntegralNumber() || !extraHoursNode.canConvertToInt()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "extraHours must be 1 or 2");
+    }
+    int extraHours = extraHoursNode.intValue();
+    if (extraHours < 1 || extraHours > MAX_EXTRA_HOURS) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "extraHours must be 1 or 2");
+    }
+
+    TutoringSession session = findSession(sessionId);
+    if (session.getStatus() != SessionStatus.PENDING && session.getStatus() != SessionStatus.CONFIRMED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only PENDING or CONFIRMED sessions can be extended");
+    }
+    LocalDate today = getToday();
+    if (session.getSessionDate().isBefore(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "The session date has already passed");
+    }
+    if (session.getExtensionCount() >= MAX_EXTENSION_COUNT) {
+      throw new ApiException(HttpStatus.CONFLICT, "Maximum extension limit (2) reached");
+    }
+
+    LocalTime oldEndTime = session.getEndTime();
+    int newEndHour = oldEndTime.getHour() + extraHours;
+    if (newEndHour > CLOSING_TIME.getHour() || (newEndHour == CLOSING_TIME.getHour() && oldEndTime.getMinute() > 0)) {
+      throw new ApiException(HttpStatus.CONFLICT, "The session must end by 21:00");
+    }
+    LocalTime newEndTime = oldEndTime.plusHours(extraHours);
+
+    Student student = session.getStudent();
+    int weekHours = bookedHoursInWeek(student.getId(), session.getSessionDate(), session.getId());
+    if (weekHours + session.getHours() + extraHours > student.getWeeklyHourLimit()) {
+      throw new ApiException(HttpStatus.CONFLICT, "Student weekly hour limit exceeded");
+    }
+
+    int fee = calculateExtraHoursFee(session.getTutor().getHourlyRate(), oldEndTime, extraHours);
+    session.setHours(session.getHours() + extraHours);
+    session.setExtensionCount(session.getExtensionCount() + 1);
+    session.setExtensionFee(session.getExtensionFee() + fee);
+    TutoringSession saved = sessionRepository.save(session);
+
+    SessionExtension log = new SessionExtension();
+    log.setSessionId(sessionId);
+    log.setOldEndTime(oldEndTime);
+    log.setNewEndTime(newEndTime);
+    log.setExtraHours(extraHours);
+    log.setFee(fee);
+    log.setCreatedDate(today);
+    extensionRepository.save(log);
+
+    List<SessionExtension> history = extensionRepository.findBySessionIdOrderByIdAsc(sessionId);
+    return Map.of("session", saved, "fee", fee, "history", history);
   }
 }
